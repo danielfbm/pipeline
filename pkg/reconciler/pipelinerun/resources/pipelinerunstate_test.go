@@ -3714,6 +3714,8 @@ func TestPipelineRunState_GetResultsFuncs(t *testing.T) {
 			Name:  "timeout-foo",
 			Value: *v1.NewStructuredValues("timeout-oof"),
 		}},
+		// Completed child pipelines contribute their (here: empty) results too.
+		"successful-child-pipeline-without-results-1": {},
 	}
 	expectedRunResults := map[string][]v1beta1.CustomRunResult{
 		"successful-run-without-results-1": nil,
@@ -3747,7 +3749,10 @@ func TestPipelineRunState_GetResultsFuncs(t *testing.T) {
 	}
 }
 
-func TestGetChildPipelineRunResults(t *testing.T) {
+// TestPipelineRunState_GetTaskRunsResults_ChildPipelines verifies that GetTaskRunsResults
+// includes the results of completed child PipelineRuns (Pipelines-in-Pipelines), converted to
+// TaskRunResults, alongside the results of regular TaskRuns.
+func TestPipelineRunState_GetTaskRunsResults_ChildPipelines(t *testing.T) {
 	childPipelineTask := func(name string, childPipelineRuns ...*v1.PipelineRun) *ResolvedPipelineTask {
 		return &ResolvedPipelineTask{
 			PipelineTask: &v1.PipelineTask{
@@ -3815,9 +3820,10 @@ func TestGetChildPipelineRunResults(t *testing.T) {
 		state:           PipelineRunState{},
 		expectedResults: map[string][]v1.TaskRunResult{},
 	}, {
-		name:            "no child pipelines",
-		state:           PipelineRunState{successfulTask, successfulCustomTask},
-		expectedResults: map[string][]v1.TaskRunResult{},
+		name:  "no child pipelines",
+		state: PipelineRunState{successfulTask, successfulCustomTask},
+		// The custom task is excluded; the TaskRun reported no results.
+		expectedResults: map[string][]v1.TaskRunResult{"successful-task": nil},
 	}, {
 		name: "successful child pipeline with string, array and object results",
 		state: PipelineRunState{
@@ -3877,15 +3883,17 @@ func TestGetChildPipelineRunResults(t *testing.T) {
 			"successful-child-pipeline-without-results": {},
 		},
 	}, {
-		name: "multiple child pipelines",
+		name: "multiple child pipelines alongside a task and a custom task",
 		state: PipelineRunState{
 			successfulTask,
+			successfulCustomTask,
 			childPipelineTask("successful-child-pipeline",
 				withPipelineRunResults(makePipelineRunSucceeded(prs[0]), stringResult)),
 			childPipelineTask("failed-child-pipeline",
 				withPipelineRunResults(makePipelineRunFailed(prs[1]), failedResult)),
 		},
 		expectedResults: map[string][]v1.TaskRunResult{
+			"successful-task": nil,
 			"successful-child-pipeline": {{
 				Name:  "string-result",
 				Type:  v1.ResultsTypeString,
@@ -3900,9 +3908,84 @@ func TestGetChildPipelineRunResults(t *testing.T) {
 	}}
 	for _, tc := range tcs {
 		t.Run(tc.name, func(t *testing.T) {
-			actualResults := tc.state.GetChildPipelineRunResults()
+			actualResults := tc.state.GetTaskRunsResults()
 			if d := cmp.Diff(tc.expectedResults, actualResults); d != "" {
 				t.Errorf("Didn't get expected child PipelineRun results map: %s", diff.PrintWantGot(d))
+			}
+		})
+	}
+}
+
+func TestConvertPipelineRunResultsToTaskRunResults(t *testing.T) {
+	tcs := []struct {
+		name     string
+		results  []v1.PipelineRunResult
+		expected []v1.TaskRunResult
+	}{{
+		name:     "nil results",
+		results:  nil,
+		expected: []v1.TaskRunResult{},
+	}, {
+		name:     "empty results",
+		results:  []v1.PipelineRunResult{},
+		expected: []v1.TaskRunResult{},
+	}, {
+		name: "string result",
+		results: []v1.PipelineRunResult{{
+			Name:  "string-result",
+			Value: *v1.NewStructuredValues("string-value"),
+		}},
+		expected: []v1.TaskRunResult{{
+			Name:  "string-result",
+			Type:  v1.ResultsTypeString,
+			Value: *v1.NewStructuredValues("string-value"),
+		}},
+	}, {
+		name: "array result",
+		results: []v1.PipelineRunResult{{
+			Name:  "array-result",
+			Value: *v1.NewStructuredValues("one", "two"),
+		}},
+		expected: []v1.TaskRunResult{{
+			Name:  "array-result",
+			Type:  v1.ResultsTypeArray,
+			Value: *v1.NewStructuredValues("one", "two"),
+		}},
+	}, {
+		name: "object result",
+		results: []v1.PipelineRunResult{{
+			Name:  "object-result",
+			Value: *v1.NewObject(map[string]string{"key": "value"}),
+		}},
+		expected: []v1.TaskRunResult{{
+			Name:  "object-result",
+			Type:  v1.ResultsTypeObject,
+			Value: *v1.NewObject(map[string]string{"key": "value"}),
+		}},
+	}, {
+		name: "multiple results keep their order",
+		results: []v1.PipelineRunResult{{
+			Name:  "b",
+			Value: *v1.NewStructuredValues("b-value"),
+		}, {
+			Name:  "a",
+			Value: *v1.NewStructuredValues("a-value"),
+		}},
+		expected: []v1.TaskRunResult{{
+			Name:  "b",
+			Type:  v1.ResultsTypeString,
+			Value: *v1.NewStructuredValues("b-value"),
+		}, {
+			Name:  "a",
+			Type:  v1.ResultsTypeString,
+			Value: *v1.NewStructuredValues("a-value"),
+		}},
+	}}
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			got := convertPipelineRunResultsToTaskRunResults(tc.results)
+			if d := cmp.Diff(tc.expected, got); d != "" {
+				t.Errorf("Didn't get expected TaskRunResults: %s", diff.PrintWantGot(d))
 			}
 		})
 	}

@@ -4963,6 +4963,72 @@ func TestPropagateResults(t *testing.T) {
 				},
 			},
 		}, {
+			name: "propagate string, array and object results from a child pipeline",
+			resolvedTask: &resources.ResolvedPipelineTask{
+				ResolvedTask: &taskresources.ResolvedTask{
+					TaskSpec: &v1.TaskSpec{
+						Steps: []v1.Step{
+							{
+								Name:    "$(tasks.child.results.name)",
+								Command: []string{"$(tasks.child.results.cmd[*])"},
+								Args:    []string{"$(tasks.child.results.obj.key)"},
+							},
+						},
+					},
+				},
+			},
+			runStates: resources.PipelineRunState{
+				{
+					PipelineTask: &v1.PipelineTask{
+						Name:        "child",
+						PipelineRef: &v1.PipelineRef{Name: "child-pipeline"},
+					},
+					ChildPipelineRuns: []*v1.PipelineRun{
+						{
+							Status: v1.PipelineRunStatus{
+								Status: duckv1.Status{
+									Conditions: duckv1.Conditions{
+										{
+											Type:   apis.ConditionSucceeded,
+											Status: corev1.ConditionTrue,
+										},
+									},
+								},
+								PipelineRunStatusFields: v1.PipelineRunStatusFields{
+									Results: []v1.PipelineRunResult{
+										{
+											Name:  "name",
+											Value: *v1.NewStructuredValues("step1"),
+										},
+										{
+											Name:  "cmd",
+											Value: *v1.NewStructuredValues("echo", "hello"),
+										},
+										{
+											Name:  "obj",
+											Value: *v1.NewObject(map[string]string{"key": "arg1"}),
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedResolvedTask: &resources.ResolvedPipelineTask{
+				ResolvedTask: &taskresources.ResolvedTask{
+					TaskSpec: &v1.TaskSpec{
+						Steps: []v1.Step{
+							{
+								Name:    "step1",
+								Command: []string{"echo", "hello"},
+								Args:    []string{"arg1"},
+							},
+						},
+					},
+				},
+			},
+		}, {
 			name: "propagate array result",
 			resolvedTask: &resources.ResolvedPipelineTask{
 				ResolvedTask: &taskresources.ResolvedTask{

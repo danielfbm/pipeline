@@ -173,6 +173,9 @@ so they can be consumed like the results of a regular `PipelineTask`:
   indexing (`...results.<resultName>[i]`) and object keys (`...results.<resultName>.<key>`).
 - The parent `Pipeline`'s `results` can reference them, aggregating them into the parent
   `PipelineRun`'s `status.results`.
+- Like regular `Task` results, they are also substituted into
+  [propagated (undeclared) result references](pipelineruns.md#propagated-results) inside
+  embedded `taskSpecs` and into the parent `PipelineRun`'s `workspaces` bindings.
 
 For example, the parent `Pipeline` below deploys with the image digest produced by the child
 `Pipeline`, and surfaces it as one of its own `results`:
@@ -240,6 +243,4 @@ The initial alpha implementation has the following limitations. These are expect
 - `pipelineRef` cycle detection is best-effort and runs at child reconcile time: it walks the `ownerReferences` chain and matches the `tekton.dev/pipeline` label, so cycles are caught when the offending child is reconciled rather than at parent submission.
 - Validation of non-optional child `Workspaces` happens at the child `PipelineRun`, not at the parent. If the parent omits a binding for a non-optional child workspace, the child fails rather than the parent (tracked in [#9924](https://github.com/tektoncd/pipeline/issues/9924)).
 - [Execution `Status`](https://github.com/tektoncd/community/blob/main/teps/0056-pipelines-in-pipelines.md#execution-status) of a `PipelineTask` that uses `pipelineRef` or `pipelineSpec` is not surfaced, so a `finally` task cannot branch on whether a child `Pipeline` succeeded, failed, or was skipped via `$(tasks.<pipelineTaskName>.status)`.
-- [`Matrix`](https://github.com/tektoncd/community/blob/main/teps/0056-pipelines-in-pipelines.md#matrix) fan-out of a `PipelineTask` that uses `pipelineRef` or `pipelineSpec` is not supported: such a task cannot be combined with a `matrix` to produce multiple child `PipelineRuns` per combination. The combinations are not currently fanned out into the child `PipelineRuns`, so a matrixed child produces repeated identical runs rather than one run per combination, and results are read from the first of them. Do not combine `matrix` with `pipelineRef`/`pipelineSpec` until this is implemented (tracked in [#10177](https://github.com/tektoncd/pipeline/issues/10177)).
-- Results of a child `Pipeline` are not substituted into the parent `PipelineRun`'s `workspaces` bindings (`status.results`, `params` and `when` expressions are supported, see above).
-- Results of a child `Pipeline` are not substituted into [propagated (undeclared) result references](pipelineruns.md#propagated-results) inside embedded `taskSpec`s — consume them through declared `params` instead. The same restriction already applies to Custom Task results.
+- [`Matrix`](https://github.com/tektoncd/community/blob/main/teps/0056-pipelines-in-pipelines.md#matrix) fan-out of a `PipelineTask` that uses `pipelineRef` or `pipelineSpec` is not supported: such a task cannot be combined with a `matrix` to produce multiple child `PipelineRuns`.

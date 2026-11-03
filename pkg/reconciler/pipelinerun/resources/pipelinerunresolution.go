@@ -1084,45 +1084,54 @@ func CheckMissingResultReferences(pipelineRunState PipelineRunState, target *Res
 		if !ok {
 			return fmt.Errorf("Result reference error: Could not find ref \"%s\" in internal pipelineRunState", resultRef.PipelineTask)
 		}
-		// Each kind of run stores its results in a different field, but the checks are
-		// identical: the run must exist, and a result missing from an otherwise
-		// successful run is a permanent error rather than a retryable one.
-		var runKind string
-		var numRuns int
-		var findResult func() error
-		switch {
-		case referencedPipelineTask.IsCustomTask():
-			runKind, numRuns = "CustomRuns", len(referencedPipelineTask.CustomRuns)
-			findResult = func() error {
-				_, err := findRunResultForParam(referencedPipelineTask.CustomRuns[0], resultRef)
-				return err
+		if referencedPipelineTask.IsCustomTask() {
+			if len(referencedPipelineTask.CustomRuns) == 0 {
+				return fmt.Errorf("Result reference error: Internal result ref \"%s\" has zero-length CustomRuns", resultRef.PipelineTask)
 			}
-		case referencedPipelineTask.IsChildPipeline():
-			runKind, numRuns = "ChildPipelineRuns", len(referencedPipelineTask.ChildPipelineRuns)
-			findResult = func() error {
-				_, err := findChildPipelineRunResultForParam(referencedPipelineTask.ChildPipelineRuns[0], resultRef)
-				return err
-			}
-		default:
-			runKind, numRuns = "TaskRuns", len(referencedPipelineTask.TaskRuns)
-			findResult = func() error {
-				_, err := findTaskResultForParam(referencedPipelineTask.TaskRuns[0], resultRef)
-				return err
-			}
-		}
-
-		if numRuns == 0 {
-			return fmt.Errorf("Result reference error: Internal result ref \"%s\" has zero-length %s", resultRef.PipelineTask, runKind)
-		}
-		if err := findResult(); err != nil {
-			if referencedPipelineTask.isSuccessful() {
-				return &MissingResultFromCompletedTaskError{
-					Task:   resultRef.PipelineTask,
-					Result: resultRef.Result,
-					Target: target.PipelineTask.Name,
+			customRun := referencedPipelineTask.CustomRuns[0]
+			_, err := findRunResultForParam(customRun, resultRef)
+			if err != nil {
+				if referencedPipelineTask.isSuccessful() {
+					return &MissingResultFromCompletedTaskError{
+						Task:   resultRef.PipelineTask,
+						Result: resultRef.Result,
+						Target: target.PipelineTask.Name,
+					}
 				}
+				return err
 			}
-			return err
+		} else if referencedPipelineTask.IsChildPipeline() {
+			if len(referencedPipelineTask.ChildPipelineRuns) == 0 {
+				return fmt.Errorf("Result reference error: Internal result ref \"%s\" has zero-length ChildPipelineRuns", resultRef.PipelineTask)
+			}
+			childPipelineRun := referencedPipelineTask.ChildPipelineRuns[0]
+			_, err := findChildPipelineRunResultForParam(childPipelineRun, resultRef)
+			if err != nil {
+				if referencedPipelineTask.isSuccessful() {
+					return &MissingResultFromCompletedTaskError{
+						Task:   resultRef.PipelineTask,
+						Result: resultRef.Result,
+						Target: target.PipelineTask.Name,
+					}
+				}
+				return err
+			}
+		} else {
+			if len(referencedPipelineTask.TaskRuns) == 0 {
+				return fmt.Errorf("Result reference error: Internal result ref \"%s\" has zero-length TaskRuns", resultRef.PipelineTask)
+			}
+			taskRun := referencedPipelineTask.TaskRuns[0]
+			_, err := findTaskResultForParam(taskRun, resultRef)
+			if err != nil {
+				if referencedPipelineTask.isSuccessful() {
+					return &MissingResultFromCompletedTaskError{
+						Task:   resultRef.PipelineTask,
+						Result: resultRef.Result,
+						Target: target.PipelineTask.Name,
+					}
+				}
+				return err
+			}
 		}
 	}
 	return nil

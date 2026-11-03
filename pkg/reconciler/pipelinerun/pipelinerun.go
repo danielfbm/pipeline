@@ -1005,7 +1005,7 @@ func (c *Reconciler) reconcile(ctx context.Context, pr *v1.PipelineRun, getPipel
 	if after.Status == corev1.ConditionTrue || after.Status == corev1.ConditionFalse {
 		pr.Status.Results, err = resources.ApplyTaskResultsToPipelineResults(
 			pipelineSpec.Results,
-			pipelineRunFacts.State.GetTaskRunsAndChildPipelineRunsResults(),
+			pipelineRunFacts.State.GetTaskRunsResults(),
 			pipelineRunFacts.State.GetRunsResults(),
 			pipelineTaskStatus,
 		)

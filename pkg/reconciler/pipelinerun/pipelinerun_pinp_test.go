@@ -1236,7 +1236,7 @@ func assertPipelineRunResults(t *testing.T, run *v1.PipelineRun, expected []v1.P
 }
 
 // TestReconcile_ChildPipelineRunResultsPropagation verifies the full results-propagation
-// flow for Pipelines-in-Pipelines (TEP-0056) through the real Reconcile loop:
+// flow for Pipelines-in-Pipelines through the real Reconcile loop:
 //  1. Reconcile 1 creates the child PipelineRun for the pipelineRef task "child".
 //  2. After the child PipelineRun completes successfully reporting the pipeline result
 //     "out", the next reconcile creates the TaskRun for the downstream task "consumer"
@@ -1311,9 +1311,62 @@ func TestReconcile_ChildPipelineRunResultsPropagation(t *testing.T) {
 	assertPipelineRunResults(t, finalRun, []v1.PipelineRunResult{{Name: "parent-out", Value: *v1.NewStructuredValues("hello-from-child")}})
 }
 
+// TestReconcile_ChildPipelineRunResultsPropagatedToEmbeddedTaskSpec verifies that a child
+// PipelineRun's result referenced directly inside a consumer's embedded taskSpec, without a
+// declared param (propagated results), is substituted into the consumer TaskRun's spec just
+// like the result of a regular TaskRun.
+func TestReconcile_ChildPipelineRunResultsPropagatedToEmbeddedTaskSpec(t *testing.T) {
+	names.TestingSeed()
+	namespace := "foo"
+	parentPipelineRunName := "parent-pipeline-run"
+	parentPipeline, childPipeline, parentPipelineRun, _ :=
+		th.OnePipelineRefInPipelineWithResults(t, namespace, parentPipelineRunName)
+	// Drop the consumer's declared param and reference the child result in the script.
+	consumer := &parentPipeline.Spec.Tasks[1]
+	consumer.Params = nil
+	consumer.TaskSpec.Params = nil
+	consumer.TaskSpec.Steps[0].Script = "echo $(tasks.child.results.out)"
+
+	// Reconcile 1: the child PipelineRun is created; the consumer must wait for its result.
+	reconciledParent, childPipelineRuns := reconcileOncePinP(
+		t,
+		test.Data{
+			PipelineRuns: []*v1.PipelineRun{parentPipelineRun},
+			Pipelines:    []*v1.Pipeline{parentPipeline, childPipeline},
+			ConfigMaps:   th.NewAlphaFeatureFlagsConfigMapInSlice(),
+		},
+		namespace,
+		parentPipelineRunName,
+		[]string{"Normal Started", "Normal Running Tasks Completed: 0"},
+	)
+	validateChildPipelineRunCount(t, childPipelineRuns, 1)
+	completedChild := markChildPipelineRunSucceeded(
+		getChildPipelineRunByName(t, childPipelineRuns, parentPipelineRunName+"-child"),
+		v1.PipelineRunResult{Name: "out", Value: *v1.NewStructuredValues("hello-from-child")},
+	)
+
+	// Reconcile 2: the consumer TaskRun is created with the child's result substituted
+	// into its embedded taskSpec.
+	prt := newPipelineRunTest(t, test.Data{
+		PipelineRuns: []*v1.PipelineRun{reconciledParent, completedChild},
+		Pipelines:    []*v1.Pipeline{parentPipeline, childPipeline},
+		ConfigMaps:   th.NewAlphaFeatureFlagsConfigMapInSlice(),
+	})
+	defer prt.Cancel()
+	_, clients := prt.reconcileRun(namespace, parentPipelineRunName, []string{}, false)
+
+	consumerTaskRun := getConsumerTaskRun(prt.TestAssets.Ctx, t, clients, namespace, parentPipelineRunName)
+	if consumerTaskRun.Spec.TaskSpec == nil || len(consumerTaskRun.Spec.TaskSpec.Steps) != 1 {
+		t.Fatalf("Expected consumer TaskRun to embed a taskSpec with one step, got %+v", consumerTaskRun.Spec.TaskSpec)
+	}
+	if got, want := consumerTaskRun.Spec.TaskSpec.Steps[0].Script, "echo hello-from-child"; got != want {
+		t.Errorf("Expected consumer TaskRun step script %q, got %q", want, got)
+	}
+}
+
 // TestReconcile_ChildPipelineRunResultsChainedToChildPipeline verifies that a child
 // PipelineRun's result can be consumed as a param by a SECOND child-pipeline task
-// (TEP-0056) through the real Reconcile loop:
+// through the real Reconcile loop:
 //  1. Reconcile 1 creates the child PipelineRun for the pipelineRef task "child-a" only;
 //     "child-b" must wait for child-a's result.
 //  2. After child-a's PipelineRun completes successfully reporting the pipeline result

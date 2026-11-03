@@ -1167,7 +1167,7 @@ func TestValidateArrayResultsIndex(t *testing.T) {
 }
 
 // childPipelineRunState contains ResolvedPipelineTasks for child Pipelines
-// (Pipelines-in-Pipelines, TEP-0056) and tasks consuming their results.
+// (Pipelines-in-Pipelines) and tasks consuming their results.
 var childPipelineRunState = PipelineRunState{{
 	// 0: successful child Pipeline emitting string, array and object results
 	ChildPipelineRunNames: []string{"aChildPipelineRun"},
